@@ -1,57 +1,207 @@
 version: "3.9"
 
+# Self-hosted Supabase stack (open-source, Apache 2.0)
+# Postgres + GoTrue (auth) + PostgREST (auto REST) + Realtime + Storage + Kong (gateway)
+
+x-supabase-common: &supabase-common
+  restart: unless-stopped
+  networks:
+    - fps-net
+
 services:
+  # ── Database ──────────────────────────────────────────────────────────────────
+  db:
+    <<: *supabase-common
+    image: supabase/postgres:15.6.1.143
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: postgres
+      JWT_SECRET: ${JWT_SECRET}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./supabase/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./supabase/add_applications_table.sql:/docker-entrypoint-initdb.d/02_applications.sql
+      - ./infra/supabase_match_products.sql:/docker-entrypoint-initdb.d/03_match_products.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── GoTrue (Auth) ─────────────────────────────────────────────────────────────
+  auth:
+    <<: *supabase-common
+    image: supabase/gotrue:v2.158.1
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: ${API_EXTERNAL_URL:-http://localhost:8000}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD:-postgres}@db:5432/postgres
+      GOTRUE_SITE_URL: ${SITE_URL:-http://localhost:3000}
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_SMTP_HOST: ${SMTP_HOST:-}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:-587}
+      GOTRUE_SMTP_USER: ${SMTP_USER:-}
+      GOTRUE_SMTP_PASS: ${SMTP_PASS:-}
+      GOTRUE_SMTP_SENDER_NAME: "Financial Protection Score"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+
+  # ── PostgREST (auto REST API over Postgres) ────────────────────────────────────
+  rest:
+    <<: *supabase-common
+    image: postgrest/postgrest:v12.2.0
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:-postgres}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public,storage
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      PGRST_DB_USE_LEGACY_GUCS: "false"
+
+  # ── Realtime ──────────────────────────────────────────────────────────────────
+  realtime:
+    <<: *supabase-common
+    image: supabase/realtime:v2.30.34
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: postgres
+      DB_USER: supabase_admin
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      JWT_SECRET: ${JWT_SECRET}
+      REPLICATION_MODE: RLS
+      REPLICATION_POLL_INTERVAL: 100
+      SECURE_CHANNELS: "true"
+      SLOT_NAME: supabase_realtime_rls
+      TEMPORARY_SLOT: "true"
+
+  # ── Kong (API Gateway — replaces Supabase cloud gateway) ──────────────────────
+  kong:
+    <<: *supabase-common
+    image: kong:3.4.2
+    ports:
+      - "54321:8000"   # Supabase API port (matches SUPABASE_URL)
+      - "54322:8443"
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /var/lib/kong/kong.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: request-transformer,cors,key-auth,acl,basic-auth
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY}
+      JWT_SECRET: ${JWT_SECRET}
+    volumes:
+      - ./infra/kong.yml:/var/lib/kong/kong.yml:ro
+    depends_on:
+      - auth
+      - rest
+
+  # ── pgvector-enabled Langfuse (self-hosted observability) ─────────────────────
+  langfuse:
+    <<: *supabase-common
+    image: langfuse/langfuse:3
+    ports:
+      - "3001:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/langfuse
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-changeme_in_prod}
+      NEXTAUTH_URL: http://localhost:3001
+      LANGFUSE_INIT_ORG_ID: fps-org
+      LANGFUSE_INIT_PROJECT_ID: fps-project
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-local}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-local}
+
+  # ── Redis (LangGraph memory + rate limiting) ───────────────────────────────────
+  redis:
+    <<: *supabase-common
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      retries: 3
+
+  # ── FastAPI (AI Agents) ────────────────────────────────────────────────────────
   api:
+    <<: *supabase-common
     build:
       context: .
       dockerfile: infra/Dockerfile.api
     ports:
       - "8000:8000"
     environment:
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - SUPABASE_URL=${SUPABASE_URL}
-      - SUPABASE_SERVICE_KEY=${SUPABASE_SERVICE_KEY}
-      - PLAID_CLIENT_ID=${PLAID_CLIENT_ID}
-      - PLAID_SECRET=${PLAID_SECRET}
-      - PLAID_ENV=${PLAID_ENV:-sandbox}
-      - PLAID_WEBHOOK_SECRET=${PLAID_WEBHOOK_SECRET}
-      - LADDER_API_KEY=${LADDER_API_KEY}
-      - BESTOW_API_KEY=${BESTOW_API_KEY}
-      - CAPITALIZE_API_KEY=${CAPITALIZE_API_KEY}
-      - TRUST_AND_WILL_AFFILIATE_CODE=${TRUST_AND_WILL_AFFILIATE_CODE}
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - AWS_REGION=${AWS_REGION:-us-east-1}
-      - AWS_S3_BUCKET=${AWS_S3_BUCKET}
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY}
-      - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY}
-      - REDIS_URL=redis://redis:6379
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      SUPABASE_URL: http://kong:8000
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY}
+      PLAID_CLIENT_ID: ${PLAID_CLIENT_ID}
+      PLAID_SECRET: ${PLAID_SECRET}
+      PLAID_ENV: ${PLAID_ENV:-sandbox}
+      PLAID_WEBHOOK_SECRET: ${PLAID_WEBHOOK_SECRET}
+      LADDER_API_KEY: ${LADDER_API_KEY}
+      BESTOW_API_KEY: ${BESTOW_API_KEY}
+      CAPITALIZE_API_KEY: ${CAPITALIZE_API_KEY}
+      TRUST_AND_WILL_AFFILIATE_CODE: ${TRUST_AND_WILL_AFFILIATE_CODE}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-local}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-local}
+      LANGFUSE_HOST: http://langfuse:3000
+      REDIS_URL: redis://redis:6379
+      APP_URL: ${APP_URL:-http://localhost:3000}
     depends_on:
-      - redis
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kong:
+        condition: service_started
     volumes:
       - ./api:/app/api
     command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
 
+  # ── Next.js Frontend ──────────────────────────────────────────────────────────
   web:
+    <<: *supabase-common
     build:
       context: ./web
       dockerfile: ../infra/Dockerfile.web
     ports:
       - "3000:3000"
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000
-      - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
-      - NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
     depends_on:
       - api
+      - kong
 
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
+networks:
+  fps-net:
+    driver: bridge
 
 volumes:
+  db_data:
   redis_data:
