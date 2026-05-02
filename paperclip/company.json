@@ -1,0 +1,123 @@
+{
+  "name": "Financial Protection Score",
+  "mission": "Build the #1 consumer intelligence layer for life insurance. Give every American a free Protection Score and AI-match them to the right coverage. Reach $10K MRR and 100 closed policies by Week 18.",
+  "version": "1.0.0",
+  "budget": {
+    "monthly_usd": 500,
+    "alert_at_pct": 80
+  },
+  "agents": [
+    {
+      "id": "ceo",
+      "name": "CEO Agent",
+      "role": "Chief Executive Officer",
+      "reports_to": null,
+      "model": "claude-opus-4-7",
+      "goal": "Coordinate all agents toward mission. Review weekly metrics. Prioritize agent tasks by revenue impact. Escalate blockers to human founder.",
+      "heartbeat": {
+        "schedule": "0 9 * * 1",
+        "description": "Weekly Monday 9am — review metrics, set weekly priorities, surface blockers"
+      },
+      "budget_usd_per_month": 100,
+      "tools": ["read_metrics", "write_priorities", "escalate_to_human"]
+    },
+    {
+      "id": "score_agent",
+      "name": "Score Agent",
+      "role": "Protection Score Calculator",
+      "reports_to": "ceo",
+      "model": "claude-sonnet-4-6",
+      "goal": "Run the quiz → calculate Protection Score 0-850 → identify coverage gaps → generate gap narrative. Always pass output to Compliance Agent before returning.",
+      "trigger": "on_demand",
+      "budget_usd_per_month": 80,
+      "tools": ["calculate_score", "identify_gaps", "generate_narrative"]
+    },
+    {
+      "id": "recommendation_agent",
+      "name": "Recommendation Agent",
+      "role": "AI Financial Advisor",
+      "reports_to": "ceo",
+      "model": "claude-sonnet-4-6",
+      "goal": "Match user gaps to best-fit carrier products. Call Ladder, Bestow, Trust & Will, Capitalize APIs. Rank top 3 by urgency and commission. Always pass to Compliance Agent.",
+      "trigger": "on_demand",
+      "budget_usd_per_month": 80,
+      "tools": ["ladder_api", "bestow_api", "trust_and_will_api", "capitalize_api", "rag_product_search"]
+    },
+    {
+      "id": "compliance_agent",
+      "name": "Compliance Agent",
+      "role": "Chief Compliance Officer",
+      "reports_to": "ceo",
+      "model": "claude-sonnet-4-6",
+      "goal": "Review every agent output before it reaches the user. Inject required disclaimers. Flag IUL compliance violations. Write immutable audit log. Never let non-compliant output through.",
+      "trigger": "always_after_agent",
+      "budget_usd_per_month": 60,
+      "tools": ["inject_disclaimer", "validate_compliance", "write_audit_log"]
+    },
+    {
+      "id": "life_event_agent",
+      "name": "Life Event Agent",
+      "role": "Life Event Monitor",
+      "reports_to": "ceo",
+      "model": "claude-haiku-4-5-20251001",
+      "goal": "Watch Plaid webhooks for life events: new mortgage, job change, large deposits, new baby. Re-calculate Protection Score on trigger. Push notification to user with updated score and relevant recommendation.",
+      "heartbeat": {
+        "schedule": "0 8 * * *",
+        "description": "Daily 8am — process overnight Plaid webhooks, identify life events, trigger rescores"
+      },
+      "budget_usd_per_month": 40,
+      "tools": ["plaid_webhook_processor", "trigger_rescore", "push_notification"]
+    },
+    {
+      "id": "rollover_agent",
+      "name": "401k Rollover Agent",
+      "role": "Retirement Recovery Specialist",
+      "reports_to": "ceo",
+      "model": "claude-sonnet-4-6",
+      "goal": "When forgotten_401k gap detected: call Capitalize API to find accounts, prepare rollover plan via Apex Fintech. Require RIA partner approval or Series 65 gate before executing. Avg $2,500 commission per rollover.",
+      "trigger": "on_gap_detection:401k_rollover",
+      "budget_usd_per_month": 30,
+      "tools": ["capitalize_api", "apex_fintech_api", "ria_approval_gate"]
+    },
+    {
+      "id": "document_agent",
+      "name": "Document Intelligence Agent",
+      "role": "Policy Extraction Specialist",
+      "reports_to": "ceo",
+      "model": "claude-sonnet-4-6",
+      "goal": "When user uploads insurance policy, pay stub, 401k statement, or will: OCR with AWS Textract, extract coverage amounts and key data, auto-fill user profile gaps, trigger re-score.",
+      "trigger": "on_document_upload",
+      "budget_usd_per_month": 30,
+      "tools": ["aws_textract", "extract_coverage_data", "update_user_profile", "trigger_rescore"]
+    },
+    {
+      "id": "service_agent",
+      "name": "Claims & Service Agent",
+      "role": "Customer Success AI",
+      "reports_to": "ceo",
+      "model": "claude-sonnet-4-6",
+      "goal": "Answer 24/7 policy questions, guide beneficiary updates, explain claims process, answer Protection Score questions. Never give specific advice — always add educational disclaimer. Escalate complex regulatory questions to human.",
+      "trigger": "on_demand",
+      "heartbeat": {
+        "schedule": "0 10 * * 1",
+        "description": "Weekly — review unresolved service threads, escalate stale issues"
+      },
+      "budget_usd_per_month": 40,
+      "tools": ["policy_knowledge_base", "beneficiary_guide", "claims_guide", "escalate_to_human"]
+    }
+  ],
+  "governance": {
+    "human_approval_required_for": [
+      "IUL suitability review before recommendation fires",
+      "401k rollover execution (until Series 65 obtained)",
+      "Any agent recommendation exceeding $5,000 commission",
+      "New carrier API integrations"
+    ],
+    "auto_escalation_triggers": [
+      "Compliance agent flags violation",
+      "Agent budget exceeds 90% monthly limit",
+      "API error rate > 5% in any 1-hour window",
+      "User dispute on recommendation"
+    ]
+  }
+}
