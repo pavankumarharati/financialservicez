@@ -84,9 +84,10 @@ async def call_carrier_tools(state: RecommendationState) -> RecommendationState:
                     "state": state["state"],
                     "life_stage": state["life_stage"],
                     "coverage": needs.coverage_gap_usd or None,
+                    "age_band": (state.get("answers") or {}).get("age_band"),
                 })
-                recs.append({**candidate, "carrier": "Ladder Life", "quote": quote,
-                              "cta_url": quote.get("apply_url", "https://ladderlife.com")})
+                recs.append({**candidate, "carrier": "Compare carriers", "quote": quote,
+                              "cta_url": quote["apply_url"]})
             elif pt == "will_trust":
                 link = await get_will_trust_link.ainvoke({"state": state["state"]})
                 recs.append({**candidate, "carrier": "Trust & Will", "quote": link,
@@ -95,6 +96,9 @@ async def call_carrier_tools(state: RecommendationState) -> RecommendationState:
                 result = await check_forgotten_401k.ainvoke({"income_band": state["income_band"]})
                 recs.append({**candidate, "carrier": "Capitalize", "quote": result,
                               "cta_url": "https://hicapitalize.com"})
+            elif pt == "final_expense":
+                recs.append({**candidate, "carrier": "Compare carriers", "quote": {},
+                              "cta_url": "/quotes?product=final_expense&coverage=15000"})
             else:
                 recs.append({**candidate, "carrier": "Multiple Carriers", "quote": {},
                               "cta_url": "#"})

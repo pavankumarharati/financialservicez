@@ -7,6 +7,7 @@ from api.routes.service import router as service_router
 from api.routes.applications import router as applications_router
 from api.routes.recommendations import router as recommendations_router
 from api.routes.me import router as me_router
+from api.routes.quotes import router as quotes_router
 
 app = FastAPI(
     title="Financial Protection Score API",
@@ -32,6 +33,7 @@ app.include_router(service_router)
 app.include_router(applications_router)
 app.include_router(recommendations_router)
 app.include_router(me_router)
+app.include_router(quotes_router)
 
 
 @app.get("/health")

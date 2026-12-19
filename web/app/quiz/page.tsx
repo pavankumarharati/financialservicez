@@ -50,6 +50,7 @@ export default function QuizPage() {
       const data = await res.json();
       sessionStorage.setItem("score_result", JSON.stringify(data));
       sessionStorage.setItem("quiz_email", email);
+      sessionStorage.setItem("quiz_answers", JSON.stringify(payload));
       router.push(`/score?id=${data.score_id}`);
     } catch {
       setError("Something went wrong. Please try again.");

@@ -72,6 +72,24 @@ With the placeholder keys from `.env.example` the app still works end to end:
 
 Fill in real keys in `.env` to turn each integration on.
 
+## Live quotes
+
+`/quotes` compares prices side by side. Each source is a small adapter in
+`api/quotes/`; the service calls every configured one at once and sorts by
+price. With no keys, or while `LIVE_QUOTES_ENABLED=false`, it shows estimates
+from average market rates, clearly labelled, with no insurer name or apply
+link. Every set of prices shown is written to the audit log.
+
+| Source | Built | Covers | What you need to go live |
+|---|---|---|---|
+| Ethos Quotes API | Yes | Term, whole life (simplified / guaranteed issue, i.e. final expense) | Access token from an Ethos account manager (support@ethos.com); they whitelist the server IPs. Set `ETHOS_API_ACCESS_TOKEN`, `ETHOS_APPLY_URL` |
+| Ladder API | Yes | Term (10–30 yrs) | Partner key from api@ladderlife.com; agree how prices are displayed. Quotes need ZIP, height, weight, income. Set `LADDER_API_KEY`, `LADDER_APPLY_URL` |
+| BackNine | Not yet | Multi-carrier quotes + e-application | Life license, carrier contracting through BackNine, E&O insurance. No software fee when BackNine is your general agency |
+| Compulife API | Not yet | Multi-carrier term and final expense comparison with AM Best ratings | Paid API subscription (listed at $480/yr on Capterra); field docs come with the subscription |
+
+Then set `LIVE_QUOTES_ENABLED=true`. Keep it off until you hold a producer
+license in each state you sell in and each source has approved you.
+
 ## Tests
 
 ```bash

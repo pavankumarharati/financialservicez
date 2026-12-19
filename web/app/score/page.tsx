@@ -226,6 +226,11 @@ export default function ScorePage() {
             View My Personalized Recommendations
           </motion.button>
           <div>
+            <button onClick={() => router.push("/quotes")} className="text-sm text-brand-500 hover:underline">
+              Compare life insurance prices side by side →
+            </button>
+          </div>
+          <div>
             {signedIn ? (
               <button onClick={() => router.push("/dashboard")} className="text-sm text-gray-400 hover:text-gray-200">
                 See your score history →
