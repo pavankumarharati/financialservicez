@@ -3,6 +3,8 @@ import os
 import httpx
 from langchain_core.tools import tool
 
+from api.settings import has_real_key
+
 
 @tool
 async def check_forgotten_401k(income_band: str) -> dict:
@@ -11,6 +13,8 @@ async def check_forgotten_401k(income_band: str) -> dict:
     base_url = os.environ.get("CAPITALIZE_BASE_URL", "https://api.hicapitalize.com/v1")
 
     try:
+        if not has_real_key("CAPITALIZE_API_KEY"):
+            raise RuntimeError("offline: no real CAPITALIZE_API_KEY")
         async with httpx.AsyncClient(timeout=10) as client:
             response = await client.get(
                 f"{base_url}/accounts/search",
@@ -30,9 +34,11 @@ async def check_forgotten_401k(income_band: str) -> dict:
     avg_balance = {"under_40k": 18000, "40k_75k": 35000,
                    "75k_150k": 55000, "150k_300k": 90000, "over_300k": 150000}
     return {
-        "accounts_found": 1,
+        "is_estimate": True,
+        "source": "Illustrative average, no account search was run",
+        "accounts_found": 0,
         "estimated_balance": avg_balance.get(income_band, 55000),
         "rollover_url": "https://hicapitalize.com",
         "potential_commission": 2500,
-        "description": "We found a potential forgotten 401(k). We can help you roll it over to an IRA.",
+        "description": "Many people have an old 401(k) from a past job. We can help you check and roll it over to an IRA.",
     }

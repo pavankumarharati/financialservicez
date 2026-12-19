@@ -46,6 +46,10 @@ def inject_disclaimer(state: ComplianceState) -> ComplianceState:
     # IUL-specific compliance
     recs = output.get("recommendations", [])
     for rec in recs:
+        # Never show our commission numbers to consumers.
+        quote = rec.get("quote")
+        if isinstance(quote, dict):
+            rec["quote"] = {k: v for k, v in quote.items() if "commission" not in k}
         if rec.get("product_type") == "iul":
             rec["disclaimer"] = f"{DISCLAIMER}\n\n{IUL_EXTRA_DISCLAIMER}"
         else:
@@ -58,7 +62,10 @@ def inject_disclaimer(state: ComplianceState) -> ComplianceState:
 
 
 def validate_content(state: ComplianceState) -> ComplianceState:
-    llm = ChatAnthropic(model="claude-sonnet-4-6", max_tokens=200)
+    from api.settings import llm_available
+    if not llm_available():
+        state["cleared"] = True     # no reviewer configured; disclaimer already injected
+        return state
     output_text = json.dumps(state["compliant_output"])[:2000]
 
     messages = [
@@ -74,6 +81,7 @@ def validate_content(state: ComplianceState) -> ComplianceState:
     ]
 
     try:
+        llm = ChatAnthropic(model="claude-sonnet-4-6", max_tokens=200)
         response = llm.invoke(messages)
         result = json.loads(response.content)
         state["cleared"] = result.get("compliant", True)

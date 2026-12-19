@@ -14,6 +14,7 @@ from api.tools.bestow import get_bestow_quote
 from api.tools.trust_and_will import get_will_trust_link
 from api.tools.capitalize import check_forgotten_401k
 from api.db.client import get_product_embeddings
+from api.settings import llm_available
 from api.observability import trace_agent, get_langgraph_config
 
 
@@ -102,7 +103,33 @@ async def call_carrier_tools(state: RecommendationState) -> RecommendationState:
     return state
 
 
+PRODUCT_COPY = {
+    "term_life": ("Protect your family's income", "Term life replaces your income for a set number of years if you pass away.", "See term life options"),
+    "iul": ("Life insurance with cash value", "Life insurance with cash value linked to an index. Not an investment.", "Learn about IUL"),
+    "final_expense": ("Cover final expenses", "A small whole life policy that covers funeral and end-of-life costs.", "See final expense options"),
+    "401k_rollover": ("Consolidate old retirement accounts", "Old 401(k)s from past jobs can be rolled into one IRA you control.", "Check for old 401(k)s"),
+    "will_trust": ("Get a will in about 15 minutes", "An online will or trust names who gets what and who cares for your kids.", "Start your will"),
+}
+
+
+def _rule_based_recs(raw: list[dict]) -> list[dict]:
+    recs = []
+    for i, r in enumerate(raw[:3]):
+        headline, body, cta = PRODUCT_COPY.get(r["product_type"], ("Close this gap", "", "Learn more"))
+        recs.append({
+            "id": f"rec_{i+1}", "rank": i + 1,
+            "product_type": r["product_type"], "carrier": r.get("carrier"),
+            "headline": headline, "body": body,
+            "cta_label": cta, "cta_url": r.get("cta_url", "#"),
+            "quote": r.get("quote", {}),
+        })
+    return recs
+
+
 async def rank_and_format(state: RecommendationState) -> RecommendationState:
+    if not llm_available():
+        state["final_recommendations"] = _rule_based_recs(state["raw_recommendations"])
+        return state
     llm = ChatAnthropic(model="claude-sonnet-4-6", max_tokens=1500)
 
     context = {
@@ -125,15 +152,15 @@ async def rank_and_format(state: RecommendationState) -> RecommendationState:
         HumanMessage(content=json.dumps(context))
     ]
 
-    response = llm.invoke(messages)
     try:
+        response = llm.invoke(messages)
         recs = json.loads(response.content)
         for i, rec in enumerate(recs[:3]):
             rec["rank"] = i + 1
             rec["id"] = f"rec_{i+1}"
         state["final_recommendations"] = recs[:3]
     except Exception:
-        state["final_recommendations"] = state["raw_recommendations"][:3]
+        state["final_recommendations"] = _rule_based_recs(state["raw_recommendations"])
     return state
 
 

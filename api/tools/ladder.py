@@ -3,6 +3,8 @@ import os
 import httpx
 from langchain_core.tools import tool
 
+from api.settings import has_real_key
+
 
 INCOME_TO_COVERAGE = {
     "under_40k": 400000,
@@ -31,6 +33,8 @@ async def get_ladder_quote(income_band: str, state: str, life_stage: str) -> dic
     base_url = os.environ.get("LADDER_BASE_URL", "https://api.ladderlife.com/v1")
 
     try:
+        if not has_real_key("LADDER_API_KEY"):
+            raise RuntimeError("offline: no real LADDER_API_KEY")
         async with httpx.AsyncClient(timeout=10) as client:
             response = await client.post(
                 f"{base_url}/quotes",
@@ -62,5 +66,6 @@ async def get_ladder_quote(income_band: str, state: str, life_stage: str) -> dic
         "term": term,
         "monthly_premium": monthly,
         "apply_url": "https://ladderlife.com/apply",
-        "approval_odds": "High",
+        "is_estimate": True,
+        "source": "Illustrative estimate, not a carrier quote",
     }

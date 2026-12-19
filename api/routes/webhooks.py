@@ -22,7 +22,10 @@ async def plaid_webhook(
 ):
     body = await request.body()
 
-    if plaid_verification and not verify_plaid_signature(body, plaid_verification):
+    # Fail closed: an unsigned request must never trigger the Life Event Agent.
+    # TODO: Plaid signs webhooks with an ES256 JWT (see Plaid's
+    # /webhook_verification_key/get); replace this HMAC check with JWT verification.
+    if not plaid_verification or not verify_plaid_signature(body, plaid_verification):
         raise HTTPException(status_code=401, detail="Invalid Plaid signature")
 
     payload = await request.json()
@@ -47,9 +50,15 @@ async def plaid_webhook(
 
 
 @router.post("/document-upload")
-async def document_upload_webhook(request: Request):
+async def document_upload_webhook(
+    request: Request,
+    webhook_secret: str = Header(None, alias="X-Webhook-Secret"),
+):
     """Called by Supabase Storage webhook when user uploads a document."""
     from api.agents.document_agent import run_document_agent
+    expected = os.environ.get("DOCUMENT_WEBHOOK_SECRET", "")
+    if not expected or not webhook_secret or not hmac.compare_digest(expected, webhook_secret):
+        raise HTTPException(status_code=401, detail="Invalid webhook secret")
     payload = await request.json()
 
     user_id = payload.get("user_id")

@@ -5,6 +5,7 @@ from api.routes.webhooks import router as webhook_router
 from api.routes.plaid import router as plaid_router
 from api.routes.service import router as service_router
 from api.routes.applications import router as applications_router
+from api.routes.recommendations import router as recommendations_router
 
 app = FastAPI(
     title="Financial Protection Score API",
@@ -28,6 +29,7 @@ app.include_router(webhook_router)
 app.include_router(plaid_router)
 app.include_router(service_router)
 app.include_router(applications_router)
+app.include_router(recommendations_router)
 
 
 @app.get("/health")

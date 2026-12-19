@@ -10,6 +10,7 @@ import json
 
 from api.models.quiz import QuizAnswers, LifeStage, LifeInsuranceStatus, CoverageAmount, MortgageDebt, RetirementStatus, EstatePlanning
 from api.observability import trace_agent, get_langgraph_config
+from api.settings import llm_available
 
 
 # ─── Score Tables ─────────────────────────────────────────────────────────────
@@ -168,7 +169,24 @@ def identify_gaps(state: ScoreState) -> ScoreState:
     return state
 
 
+def _template_narrative(state: ScoreState) -> str:
+    gaps = state["gaps"]
+    if not gaps:
+        lead = "No major protection gaps showed up in your answers."
+    else:
+        top = ", ".join(g["label"].split(" — ")[0].lower() for g in gaps[:2])
+        lead = f"Your biggest gaps right now: {top}."
+    return (
+        f"Your Protection Score is {state['score']}/850 ({state['label']}). {lead} "
+        "Closing the top gap first usually moves your score the most. "
+        "For informational and educational purposes only."
+    )
+
+
 def generate_gap_narrative(state: ScoreState) -> ScoreState:
+    if not llm_available():
+        state["gap_analysis"] = _template_narrative(state)
+        return state
     llm = ChatAnthropic(model="claude-sonnet-4-6", max_tokens=400)
     gaps_text = "\n".join(f"- {g['label']} ({g['severity']})" for g in state["gaps"])
     score = state["score"]
@@ -184,8 +202,11 @@ def generate_gap_narrative(state: ScoreState) -> ScoreState:
         HumanMessage(content=f"Score: {score}/850 ({label})\nGaps:\n{gaps_text}")
     ]
 
-    response = llm.invoke(messages)
-    state["gap_analysis"] = response.content
+    try:
+        response = llm.invoke(messages)
+        state["gap_analysis"] = response.content
+    except Exception:
+        state["gap_analysis"] = _template_narrative(state)
     return state
 
 
