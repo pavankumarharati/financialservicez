@@ -24,7 +24,8 @@ export function PlaidLinkButton({ userId, onSuccess }: Props) {
   }, [userId]);
 
   const onPlaidSuccess = useCallback(
-    async (publicToken: string) => {
+    async (publicToken: string | null) => {
+      if (!publicToken) return;
       setLinking(true);
       await fetch(`${process.env.NEXT_PUBLIC_API_URL}/plaid/exchange-token`, {
         method: "POST",

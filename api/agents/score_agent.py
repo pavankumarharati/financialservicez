@@ -8,8 +8,10 @@ from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage
 import json
 
-from api.models.quiz import QuizAnswers, LifeStage, LifeInsuranceStatus, CoverageAmount, MortgageDebt, RetirementStatus, EstatePlanning
+from api.models.quiz import QuizAnswers, LifeStage, LifeInsuranceStatus, MortgageDebt, RetirementStatus, EstatePlanning
 from api.observability import trace_agent, get_langgraph_config
+from api.settings import llm_available
+from api.agents.needs import assess_needs
 
 
 # ─── Score Tables ─────────────────────────────────────────────────────────────
@@ -20,14 +22,6 @@ LIFE_INSURANCE_PTS = {
     LifeInsuranceStatus.employer_only: 50,
     LifeInsuranceStatus.personal_only: 140,
     LifeInsuranceStatus.both: 200,
-}
-
-COVERAGE_ADJUSTMENT = {
-    CoverageAmount.less_than_1x: -80,
-    CoverageAmount.one_to_5x: -30,
-    CoverageAmount.five_to_10x: 30,
-    CoverageAmount.more_than_10x: 50,
-    CoverageAmount.unknown: -20,
 }
 
 MORTGAGE_PTS = {
@@ -84,26 +78,64 @@ class ScoreState(TypedDict):
     label: str
     color: str
     gaps: list[dict]
+    needs: dict                 # needs analysis (api/agents/needs.py)
     gap_analysis: str           # Claude-generated narrative
 
 
 # ─── Node Functions ───────────────────────────────────────────────────────────
 
+def _retirement_pts(retirement: RetirementStatus, age: str | None) -> int:
+    pts = RETIREMENT_PTS[retirement]
+    if age == "under_30":
+        # Early in a career, a small balance is normal.
+        pts = {RetirementStatus.barely_started: 120, RetirementStatus.nothing: 60}.get(retirement, pts)
+    elif age in ("55_64", "65_plus"):
+        # Close to retirement, being behind is more serious.
+        pts = {RetirementStatus.contributing_behind: 80,
+               RetirementStatus.barely_started: 30}.get(retirement, pts)
+    return pts
+
+
 def calculate_dimensions(state: ScoreState) -> ScoreState:
+    """
+    Need-based scoring: life insurance points measure how much of the
+    estimated need is covered (see api/agents/needs.py), not just whether a
+    policy exists. Someone with no dependents has no income-replacement need.
+    """
     a = QuizAnswers(**state["answers"])
+    needs = assess_needs(a.model_dump(mode="json"))
 
-    li_pts = LIFE_INSURANCE_PTS[a.life_insurance]
-    # Only apply coverage adjustment if they have insurance
-    if a.life_insurance not in (LifeInsuranceStatus.none, LifeInsuranceStatus.not_sure):
-        li_pts = max(0, min(250, li_pts + COVERAGE_ADJUSTMENT[a.coverage_amount]))
-    li_pts = min(250, li_pts)
+    if not needs.has_dependents:
+        # Only final expenses matter; any personal or group cover handles that.
+        li_pts = 250 if a.life_insurance != LifeInsuranceStatus.none else 225
+    else:
+        li_pts = round(250 * needs.coverage_ratio)
+        if not needs.portable:
+            li_pts -= 25          # employer cover ends with the job
+    li_pts = max(0, min(250, li_pts))
 
+    # Mortgage / debt: base on the debt load, then credit life cover that would
+    # pay it off for the people who live in the home.
+    base = MORTGAGE_PTS[a.mortgage_debt]
+    if (needs.has_mortgage or needs.has_debt) and needs.has_dependents:
+        md_pts = base + round((200 - base) * needs.coverage_ratio)
+    else:
+        md_pts = base
+
+    state["needs"] = needs.to_dict()
     state["life_insurance_pts"] = li_pts
-    state["mortgage_debt_pts"] = MORTGAGE_PTS[a.mortgage_debt]
-    state["retirement_pts"] = RETIREMENT_PTS[a.retirement]
+    state["mortgage_debt_pts"] = min(200, md_pts)
+    state["retirement_pts"] = _retirement_pts(a.retirement, needs.age_band)
     state["estate_planning_pts"] = ESTATE_PTS[a.estate_planning]
     state["life_stage_pts"] = LIFE_STAGE_RISK[a.life_stage]
     return state
+
+
+def label_for(score: int) -> tuple[str, str]:
+    for lo, hi, label, color in SCORE_LABELS:
+        if lo <= score <= hi:
+            return label, color
+    return "Partially Protected", "partial"
 
 
 def compute_total_score(state: ScoreState) -> ScoreState:
@@ -116,59 +148,85 @@ def compute_total_score(state: ScoreState) -> ScoreState:
     )
     state["score"] = max(0, min(850, total))
 
-    for lo, hi, label, color in SCORE_LABELS:
-        if lo <= state["score"] <= hi:
-            state["label"] = label
-            state["color"] = color
-            break
+    state["label"], state["color"] = label_for(state["score"])
     return state
 
 
 def identify_gaps(state: ScoreState) -> ScoreState:
     a = QuizAnswers(**state["answers"])
+    n = state.get("needs") or assess_needs(a.model_dump(mode="json")).to_dict()
     gaps = []
 
-    if a.life_insurance == LifeInsuranceStatus.none:
-        gaps.append({"type": "life_insurance", "severity": "critical",
-                     "label": "No life insurance — family unprotected",
-                     "points_lost": 250})
-    elif a.life_insurance == LifeInsuranceStatus.employer_only:
-        gaps.append({"type": "life_insurance", "severity": "warning",
-                     "label": "Employer-only coverage — lost if job changes",
-                     "points_lost": 150})
-
-    if a.coverage_amount == CoverageAmount.less_than_1x:
-        gaps.append({"type": "coverage_amount", "severity": "critical",
-                     "label": "Coverage below 1× income — industry standard is 10×",
-                     "points_lost": 80})
-
-    if a.mortgage_debt in (MortgageDebt.mortgage_only, MortgageDebt.both):
-        gaps.append({"type": "mortgage", "severity": "critical",
-                     "label": "Mortgage unprotected — family could lose home",
-                     "points_lost": 140})
+    if n["has_dependents"]:
+        pct = int(n["coverage_ratio"] * 100)
+        gap_usd = f"${n['coverage_gap_usd']:,}"
+        if n["coverage_ratio"] == 0:
+            gaps.append({"type": "life_insurance", "severity": "critical",
+                         "label": f"No life insurance — {n['dependents']} dependent(s) rely on your income",
+                         "points_lost": 250 - state["life_insurance_pts"]})
+        elif n["coverage_ratio"] < 0.5:
+            gaps.append({"type": "coverage_amount", "severity": "critical",
+                         "label": f"Cover meets about {pct}% of your family's need — gap around {gap_usd}",
+                         "points_lost": 250 - state["life_insurance_pts"]})
+        elif n["coverage_ratio"] < 1.0:
+            gaps.append({"type": "coverage_amount", "severity": "warning",
+                         "label": f"Cover meets about {pct}% of your family's need — gap around {gap_usd}",
+                         "points_lost": 250 - state["life_insurance_pts"]})
+        if not n["portable"]:
+            gaps.append({"type": "life_insurance", "severity": "warning",
+                         "label": "Employer-only cover — it ends if you change jobs",
+                         "points_lost": 25})
+        if (n["has_mortgage"] or n["has_debt"]) and n["coverage_ratio"] < 1.0:
+            gaps.append({"type": "mortgage", "severity": "critical" if n["coverage_ratio"] < 0.5 else "warning",
+                         "label": "Mortgage or debts not fully covered — your family could inherit the payments",
+                         "points_lost": 200 - state["mortgage_debt_pts"]})
+    elif a.life_insurance == LifeInsuranceStatus.none and n["age_band"] in ("55_64", "65_plus"):
+        gaps.append({"type": "final_expense", "severity": "warning",
+                     "label": "No cover for end-of-life costs",
+                     "points_lost": 25})
 
     if a.retirement == RetirementStatus.forgotten_401k:
-        gaps.append({"type": "401k_rollover", "severity": "critical",
-                     "label": "Forgotten 401(k) detected — avg $55K stranded",
-                     "points_lost": 170})
+        gaps.append({"type": "401k_rollover", "severity": "warning",
+                     "label": "Old 401(k)s from past jobs could be consolidated",
+                     "points_lost": 200 - state["retirement_pts"]})
     elif a.retirement == RetirementStatus.nothing:
-        gaps.append({"type": "retirement", "severity": "critical",
-                     "label": "No retirement savings — critical long-term risk",
-                     "points_lost": 200})
+        gaps.append({"type": "retirement",
+                     "severity": "warning" if n["age_band"] == "under_30" else "critical",
+                     "label": "No retirement savings yet",
+                     "points_lost": 200 - state["retirement_pts"]})
 
-    if a.estate_planning in (EstatePlanning.no_not_priority, EstatePlanning.what_is_it):
-        gaps.append({"type": "estate", "severity": "warning",
-                     "label": "No will or estate plan — assets unprotected",
-                     "points_lost": 150})
+    if a.estate_planning != EstatePlanning.yes_current:
+        urgent = n["has_dependents"] or n["has_mortgage"]
+        gaps.append({"type": "estate",
+                     "severity": "warning" if urgent else "info",
+                     "label": ("No current will — no one is named to care for dependents or inherit"
+                               if urgent else "No current will"),
+                     "points_lost": 150 - state["estate_planning_pts"]})
 
-    # Sort by severity then points lost
-    severity_order = {"critical": 0, "warning": 1}
-    gaps.sort(key=lambda g: (severity_order.get(g["severity"], 2), -g["points_lost"]))
+    severity_order = {"critical": 0, "warning": 1, "info": 2}
+    gaps.sort(key=lambda g: (severity_order.get(g["severity"], 3), -g["points_lost"]))
     state["gaps"] = gaps
     return state
 
 
+def _template_narrative(state: ScoreState) -> str:
+    gaps = state["gaps"]
+    if not gaps:
+        lead = "No major protection gaps showed up in your answers."
+    else:
+        top = ", ".join(g["label"].split(" — ")[0].lower() for g in gaps[:2])
+        lead = f"Your biggest gaps right now: {top}."
+    return (
+        f"Your Protection Score is {state['score']}/850 ({state['label']}). {lead} "
+        "Closing the top gap first usually moves your score the most. "
+        "For informational and educational purposes only."
+    )
+
+
 def generate_gap_narrative(state: ScoreState) -> ScoreState:
+    if not llm_available():
+        state["gap_analysis"] = _template_narrative(state)
+        return state
     llm = ChatAnthropic(model="claude-sonnet-4-6", max_tokens=400)
     gaps_text = "\n".join(f"- {g['label']} ({g['severity']})" for g in state["gaps"])
     score = state["score"]
@@ -184,8 +242,11 @@ def generate_gap_narrative(state: ScoreState) -> ScoreState:
         HumanMessage(content=f"Score: {score}/850 ({label})\nGaps:\n{gaps_text}")
     ]
 
-    response = llm.invoke(messages)
-    state["gap_analysis"] = response.content
+    try:
+        response = llm.invoke(messages)
+        state["gap_analysis"] = response.content
+    except Exception:
+        state["gap_analysis"] = _template_narrative(state)
     return state
 
 
@@ -223,6 +284,7 @@ async def run_score_agent(answers: dict, user_id: str = "") -> dict:
         "label": "",
         "color": "",
         "gaps": [],
+        "needs": {},
         "gap_analysis": "",
     }
     config = get_langgraph_config(user_id=user_id)

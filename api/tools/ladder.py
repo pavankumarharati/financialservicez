@@ -1,8 +1,17 @@
-"""Ladder Life API tool — term life quotes."""
-import os
-import httpx
+"""
+Term life price preview for the Recommendation Agent.
+
+The agent only knows the quiz answers (no exact age, height or weight), so
+it shows a labelled estimate and links to the /quotes page, where the
+person enters their details and gets live quotes from every configured
+provider (see api/quotes/).
+"""
+from datetime import date
+
 from langchain_core.tools import tool
 
+from api.quotes.models import QuoteRequest
+from api.quotes.estimate import estimate_annual
 
 INCOME_TO_COVERAGE = {
     "under_40k": 400000,
@@ -20,47 +29,24 @@ LIFE_STAGE_TO_TERM = {
     "single_no_deps": 10,
 }
 
+AGE_BAND_MIDPOINT = {"under_30": 27, "30_44": 37, "45_54": 50, "55_64": 60, "65_plus": 68}
+
 
 @tool
-async def get_ladder_quote(income_band: str, state: str, life_stage: str) -> dict:
-    """Get a term life insurance quote from Ladder Life API."""
-    coverage = INCOME_TO_COVERAGE.get(income_band, 500000)
+async def get_ladder_quote(income_band: str, state: str, life_stage: str,
+                           coverage: int | None = None, age_band: str | None = None) -> dict:
+    """Estimate a term life premium and link to the live quote comparison page."""
+    coverage = coverage or INCOME_TO_COVERAGE.get(income_band, 500000)
     term = LIFE_STAGE_TO_TERM.get(life_stage, 15)
-
-    api_key = os.environ.get("LADDER_API_KEY", "sandbox_key")
-    base_url = os.environ.get("LADDER_BASE_URL", "https://api.ladderlife.com/v1")
-
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.post(
-                f"{base_url}/quotes",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "coverage_amount": coverage,
-                    "term_years": term,
-                    "state": state,
-                }
-            )
-            if response.status_code == 200:
-                data = response.json()
-                return {
-                    "carrier": "Ladder Life",
-                    "coverage": coverage,
-                    "term": term,
-                    "monthly_premium": data.get("monthly_premium", 28),
-                    "apply_url": data.get("apply_url", "https://ladderlife.com/apply"),
-                    "approval_odds": "High",
-                }
-    except Exception:
-        pass
-
-    # Sandbox fallback
-    monthly = round((coverage / 1_000_000) * 14 * (1 + (20 - term) * 0.02), 2)
+    age = AGE_BAND_MIDPOINT.get(age_band or "", 37)
+    req = QuoteRequest(age=age, sex="male", state=state or "CA", coverage=max(coverage, 50_000), term=term)
+    annual = estimate_annual(req)
     return {
-        "carrier": "Ladder Life",
+        "carrier": "Compare carriers",
         "coverage": coverage,
         "term": term,
-        "monthly_premium": monthly,
-        "apply_url": "https://ladderlife.com/apply",
-        "approval_odds": "High",
+        "monthly_premium": round(annual / 12, 2),
+        "apply_url": f"/quotes?product=term_life&coverage={coverage}&term={term}",
+        "is_estimate": True,
+        "source": "Illustrative estimate, not a carrier quote",
     }

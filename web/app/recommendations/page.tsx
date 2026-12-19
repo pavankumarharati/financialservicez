@@ -142,14 +142,23 @@ function RecommendationsContent() {
                     >
                       Apply — AI handles it →
                     </button>
-                    <a
-                      href={rec.cta_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-4 py-3 border border-gray-600 text-gray-400 hover:text-white rounded-xl transition-colors text-sm"
-                    >
-                      Apply myself
-                    </a>
+                    {["term_life", "final_expense"].includes(rec.product_type) ? (
+                      <a
+                        href={`/quotes?product=${rec.product_type}`}
+                        className="px-4 py-3 border border-gray-600 text-gray-300 hover:text-white rounded-xl transition-colors text-sm"
+                      >
+                        Compare prices
+                      </a>
+                    ) : (
+                      <a
+                        href={rec.cta_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-4 py-3 border border-gray-600 text-gray-400 hover:text-white rounded-xl transition-colors text-sm"
+                      >
+                        Apply myself
+                      </a>
+                    )}
                   </>
                 ) : (
                   <a

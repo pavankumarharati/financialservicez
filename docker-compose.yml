@@ -1,5 +1,3 @@
-version: "3.9"
-
 # Self-hosted Supabase stack (open-source, Apache 2.0)
 # Postgres + GoTrue (auth) + PostgREST (auto REST) + Realtime + Storage + Kong (gateway)
 
@@ -21,9 +19,13 @@ services:
       JWT_SECRET: ${JWT_SECRET}
     volumes:
       - db_data:/var/lib/postgresql/data
-      - ./supabase/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
-      - ./supabase/add_applications_table.sql:/docker-entrypoint-initdb.d/02_applications.sql
-      - ./infra/supabase_match_products.sql:/docker-entrypoint-initdb.d/03_match_products.sql
+      # App SQL must run AFTER Supabase's own init (auth schema, roles), so it
+      # goes in the image's migrations dir with a high prefix.
+      - ./infra/supabase_roles.sql:/docker-entrypoint-initdb.d/migrations/99-00-roles.sql
+      - ./supabase/schema.sql:/docker-entrypoint-initdb.d/migrations/99-01-schema.sql
+      - ./supabase/add_applications_table.sql:/docker-entrypoint-initdb.d/migrations/99-02-applications.sql
+      - ./infra/supabase_match_products.sql:/docker-entrypoint-initdb.d/migrations/99-03-match-products.sql
+      - ./supabase/add_auth_link.sql:/docker-entrypoint-initdb.d/migrations/99-04-auth-link.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
@@ -46,13 +48,18 @@ services:
       GOTRUE_SITE_URL: ${SITE_URL:-http://localhost:3000}
       GOTRUE_JWT_SECRET: ${JWT_SECRET}
       GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
       GOTRUE_DISABLE_SIGNUP: "false"
       GOTRUE_SMTP_HOST: ${SMTP_HOST:-}
       GOTRUE_SMTP_PORT: ${SMTP_PORT:-587}
       GOTRUE_SMTP_USER: ${SMTP_USER:-}
       GOTRUE_SMTP_PASS: ${SMTP_PASS:-}
       GOTRUE_SMTP_SENDER_NAME: "Financial Protection Score"
-      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      # Local dev only: skip email confirmation. Set to "false" in production,
+      # or anyone could sign up with someone else's email and see their scores.
+      GOTRUE_MAILER_AUTOCONFIRM: ${GOTRUE_MAILER_AUTOCONFIRM:-true}
 
   # ── PostgREST (auto REST API over Postgres) ────────────────────────────────────
   rest:
@@ -98,14 +105,20 @@ services:
       - "54322:8443"
     environment:
       KONG_DATABASE: "off"
-      KONG_DECLARATIVE_CONFIG: /var/lib/kong/kong.yml
+      KONG_DECLARATIVE_CONFIG: /tmp/kong.yml
       KONG_DNS_ORDER: LAST,A,CNAME
       KONG_PLUGINS: request-transformer,cors,key-auth,acl,basic-auth
       SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
       SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY}
       JWT_SECRET: ${JWT_SECRET}
     volumes:
-      - ./infra/kong.yml:/var/lib/kong/kong.yml:ro
+      - ./infra/kong.yml:/home/kong/temp.yml:ro
+    # Kong's declarative config does not expand env vars, so substitute the
+    # API keys into kong.yml at start-up.
+    entrypoint: >
+      bash -c 'sed -e "s|\$${SUPABASE_ANON_KEY}|$$SUPABASE_ANON_KEY|g"
+      -e "s|\$${SUPABASE_SERVICE_KEY}|$$SUPABASE_SERVICE_KEY|g"
+      /home/kong/temp.yml > /tmp/kong.yml && /docker-entrypoint.sh kong docker-start'
     depends_on:
       - auth
       - rest
@@ -157,7 +170,12 @@ services:
       PLAID_SECRET: ${PLAID_SECRET}
       PLAID_ENV: ${PLAID_ENV:-sandbox}
       PLAID_WEBHOOK_SECRET: ${PLAID_WEBHOOK_SECRET}
+      DOCUMENT_WEBHOOK_SECRET: ${DOCUMENT_WEBHOOK_SECRET}
+      LIVE_QUOTES_ENABLED: ${LIVE_QUOTES_ENABLED:-false}
       LADDER_API_KEY: ${LADDER_API_KEY}
+      LADDER_APPLY_URL: ${LADDER_APPLY_URL:-}
+      ETHOS_API_ACCESS_TOKEN: ${ETHOS_API_ACCESS_TOKEN:-}
+      ETHOS_APPLY_URL: ${ETHOS_APPLY_URL:-}
       BESTOW_API_KEY: ${BESTOW_API_KEY}
       CAPITALIZE_API_KEY: ${CAPITALIZE_API_KEY}
       TRUST_AND_WILL_AFFILIATE_CODE: ${TRUST_AND_WILL_AFFILIATE_CODE}
@@ -192,6 +210,7 @@ services:
       - "3000:3000"
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
+      API_URL: http://api:8000          # server-side calls from Next.js API routes
       NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
     depends_on:

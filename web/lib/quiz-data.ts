@@ -21,6 +21,30 @@ export const QUIZ_QUESTIONS: QuizQuestion[] = [
   },
   {
     id: 2,
+    key: "age_band",
+    question: "How old are you?",
+    options: [
+      { value: "under_30", label: "Under 30" },
+      { value: "30_44", label: "30 – 44" },
+      { value: "45_54", label: "45 – 54" },
+      { value: "55_64", label: "55 – 64" },
+      { value: "65_plus", label: "65 or older" },
+    ],
+  },
+  {
+    id: 3,
+    key: "dependents",
+    question: "How many people rely on your income?",
+    options: [
+      { value: "0", label: "No one", sublabel: "Just me" },
+      { value: "1", label: "1 person", sublabel: "e.g. a partner or one child" },
+      { value: "2", label: "2 people" },
+      { value: "3", label: "3 people" },
+      { value: "4", label: "4 or more" },
+    ],
+  },
+  {
+    id: 4,
     key: "income_band",
     question: "What is your approximate annual household income?",
     options: [
@@ -32,11 +56,11 @@ export const QUIZ_QUESTIONS: QuizQuestion[] = [
     ],
   },
   {
-    id: 3,
+    id: 5,
     key: "life_insurance",
     question: "Do you have life insurance right now?",
     options: [
-      { value: "none", label: "None", sublabel: "Critical gap" },
+      { value: "none", label: "None" },
       { value: "employer_only", label: "Employer only", sublabel: "Lost if job changes" },
       { value: "personal_only", label: "Personal policy" },
       { value: "both", label: "Both employer + personal", sublabel: "Best position" },
@@ -44,11 +68,11 @@ export const QUIZ_QUESTIONS: QuizQuestion[] = [
     ],
   },
   {
-    id: 4,
+    id: 6,
     key: "coverage_amount",
     question: "How much life insurance coverage do you have?",
     options: [
-      { value: "less_than_1x", label: "Less than 1× my income", sublabel: "Critical gap — standard is 10×" },
+      { value: "less_than_1x", label: "Less than 1× my income", sublabel: "Far below what most families need" },
       { value: "1_to_5x", label: "1–5× my income", sublabel: "Below recommended" },
       { value: "5_to_10x", label: "5–10× my income", sublabel: "Getting there" },
       { value: "more_than_10x", label: "More than 10× my income", sublabel: "Excellent" },
@@ -56,7 +80,7 @@ export const QUIZ_QUESTIONS: QuizQuestion[] = [
     ],
   },
   {
-    id: 5,
+    id: 7,
     key: "mortgage_debt",
     question: "Do you have a mortgage or significant debt?",
     options: [
@@ -68,7 +92,7 @@ export const QUIZ_QUESTIONS: QuizQuestion[] = [
     ],
   },
   {
-    id: 6,
+    id: 8,
     key: "retirement",
     question: "How would you describe your retirement savings?",
     options: [
@@ -80,11 +104,11 @@ export const QUIZ_QUESTIONS: QuizQuestion[] = [
     ],
   },
   {
-    id: 7,
+    id: 9,
     key: "estate_planning",
     question: "Do you have a will or estate plan?",
     options: [
-      { value: "yes_current", label: "Yes, up to date", sublabel: "150 pts" },
+      { value: "yes_current", label: "Yes, up to date" },
       { value: "yes_outdated", label: "Yes, but it's outdated" },
       { value: "no_planning_to", label: "No, but planning to" },
       { value: "no_not_priority", label: "No and it's not a priority" },
