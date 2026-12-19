@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from typing import Optional
 from enum import Enum
 
@@ -9,6 +9,14 @@ class LifeStage(str, Enum):
     has_kids = "has_kids"
     single_parent = "single_parent"
     empty_nester = "empty_nester"
+
+
+class AgeBand(str, Enum):
+    under_30 = "under_30"
+    age_30_44 = "30_44"
+    age_45_54 = "45_54"
+    age_55_64 = "55_64"
+    age_65_plus = "65_plus"
 
 
 class IncomeBand(str, Enum):
@@ -69,6 +77,9 @@ class QuizAnswers(BaseModel):
     estate_planning: EstatePlanning
     email: EmailStr
     state: Optional[str] = "CA"
+    # Optional so older clients keep working; scoring is more accurate with them.
+    age_band: Optional[AgeBand] = None
+    dependents: Optional[int] = Field(default=None, ge=0, le=12)
 
 
 class ScoreResponse(BaseModel):
@@ -84,3 +95,5 @@ class ScoreResponse(BaseModel):
     recommendations_preview: list[dict]  # top 3 teasers before email gate
     user_id: str
     score_id: str
+    gap_analysis: str = ""
+    needs: dict = {}                     # needs analysis behind the score

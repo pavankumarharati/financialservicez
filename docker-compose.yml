@@ -25,6 +25,7 @@ services:
       - ./supabase/schema.sql:/docker-entrypoint-initdb.d/migrations/99-01-schema.sql
       - ./supabase/add_applications_table.sql:/docker-entrypoint-initdb.d/migrations/99-02-applications.sql
       - ./infra/supabase_match_products.sql:/docker-entrypoint-initdb.d/migrations/99-03-match-products.sql
+      - ./supabase/add_auth_link.sql:/docker-entrypoint-initdb.d/migrations/99-04-auth-link.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
@@ -47,13 +48,18 @@ services:
       GOTRUE_SITE_URL: ${SITE_URL:-http://localhost:3000}
       GOTRUE_JWT_SECRET: ${JWT_SECRET}
       GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
       GOTRUE_DISABLE_SIGNUP: "false"
       GOTRUE_SMTP_HOST: ${SMTP_HOST:-}
       GOTRUE_SMTP_PORT: ${SMTP_PORT:-587}
       GOTRUE_SMTP_USER: ${SMTP_USER:-}
       GOTRUE_SMTP_PASS: ${SMTP_PASS:-}
       GOTRUE_SMTP_SENDER_NAME: "Financial Protection Score"
-      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      # Local dev only: skip email confirmation. Set to "false" in production,
+      # or anyone could sign up with someone else's email and see their scores.
+      GOTRUE_MAILER_AUTOCONFIRM: ${GOTRUE_MAILER_AUTOCONFIRM:-true}
 
   # ── PostgREST (auto REST API over Postgres) ────────────────────────────────────
   rest:

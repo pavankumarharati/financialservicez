@@ -45,17 +45,50 @@ def test_dimension_caps_match_blueprint():
     assert s["life_stage_pts"] == 50
 
 
-@pytest.mark.parametrize("coverage,expected", [
-    ("less_than_1x", 0), ("1_to_5x", 20), ("5_to_10x", 80), ("more_than_10x", 100), ("unknown", 30),
-])
-def test_coverage_adjusts_employer_only(coverage, expected):
-    s = score({**BEST, "life_insurance": "employer_only", "coverage_amount": coverage})
-    assert s["life_insurance_pts"] == expected
+def test_single_renter_without_insurance_has_no_life_insurance_gap():
+    s = score({**BEST, "life_insurance": "none", "coverage_amount": "unknown",
+               "mortgage_debt": "renting", "income_band": "40k_75k"})
+    assert s["life_insurance_pts"] == 225          # only final expenses missing
+    assert not any(g["type"] in ("life_insurance", "coverage_amount", "mortgage") for g in s["gaps"])
 
 
-def test_coverage_ignored_without_insurance():
-    s = score({**BEST, "life_insurance": "none", "coverage_amount": "more_than_10x"})
-    assert s["life_insurance_pts"] == 0
+def test_parent_with_mortgage_and_small_employer_cover():
+    s = score({**BEST, "life_stage": "has_kids", "life_insurance": "employer_only",
+               "coverage_amount": "1_to_5x", "mortgage_debt": "mortgage_only",
+               "age_band": "30_44"})
+    n = s["needs"]
+    assert n["need_multiple"] == 13.0               # 10 years income + 3x for the mortgage
+    assert n["coverage_ratio"] < 0.5
+    assert s["life_insurance_pts"] == round(250 * n["coverage_ratio"]) - 25
+    types = {g["type"]: g["severity"] for g in s["gaps"]}
+    assert types["coverage_amount"] == "critical"
+    assert types["mortgage"] == "critical"
+    assert "life_insurance" in types                # employer-only portability warning
+
+
+def test_more_cover_means_higher_score_for_parents():
+    pts = []
+    for cov in ("less_than_1x", "1_to_5x", "5_to_10x", "more_than_10x"):
+        pts.append(score({**BEST, "life_stage": "has_kids", "life_insurance": "personal_only",
+                          "coverage_amount": cov})["life_insurance_pts"])
+    assert pts == sorted(pts) and pts[0] < pts[-1]
+
+
+def test_older_people_need_less_income_replacement():
+    young = score({**BEST, "life_stage": "has_kids", "age_band": "30_44"})["needs"]["need_multiple"]
+    older = score({**BEST, "life_stage": "has_kids", "age_band": "55_64"})["needs"]["need_multiple"]
+    assert older < young
+
+
+def test_dependents_count_overrides_life_stage_default():
+    s = score({**BEST, "life_stage": "has_kids", "dependents": 4, "life_insurance": "none"})
+    assert s["needs"]["need_multiple"] == 12.0      # 10 + 1 per child beyond two
+
+
+def test_retirement_scored_by_age():
+    young = score({**BEST, "retirement": "barely_started", "age_band": "under_30"})["retirement_pts"]
+    older = score({**BEST, "retirement": "barely_started", "age_band": "55_64"})["retirement_pts"]
+    assert young > older
 
 
 def test_forgotten_401k_gap():
@@ -66,13 +99,13 @@ def test_forgotten_401k_gap():
 def test_score_always_within_range():
     import itertools
     from api.models import quiz as q
-    for li, cov, mort, ret, est, stage in itertools.product(
+    for li, cov, mort, ret, stage, age in itertools.product(
         q.LifeInsuranceStatus, q.CoverageAmount, q.MortgageDebt,
-        q.RetirementStatus, q.EstatePlanning, q.LifeStage,
+        q.RetirementStatus, q.LifeStage, [None, *[a.value for a in q.AgeBand]],
     ):
         s = score({**BEST, "life_insurance": li.value, "coverage_amount": cov.value,
                    "mortgage_debt": mort.value, "retirement": ret.value,
-                   "estate_planning": est.value, "life_stage": stage.value})
+                   "life_stage": stage.value, "age_band": age})
         assert 0 <= s["score"] <= 850
         assert s["label"]
 

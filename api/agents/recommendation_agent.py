@@ -15,6 +15,8 @@ from api.tools.trust_and_will import get_will_trust_link
 from api.tools.capitalize import check_forgotten_401k
 from api.db.client import get_product_embeddings
 from api.settings import llm_available
+from api.agents.needs import assess_needs
+from api.agents.suitability import evaluate as evaluate_suitability
 from api.observability import trace_agent, get_langgraph_config
 
 
@@ -27,7 +29,9 @@ class RecommendationState(TypedDict):
     state: str
     coverage_amount: str
     retirement_status: str
+    answers: dict                # full quiz answers, used by suitability rules
     candidate_products: list[dict]
+    excluded_products: list[dict]
     raw_recommendations: list[dict]
     final_recommendations: list[dict]
 
@@ -37,37 +41,33 @@ TOOL_MAP = {t.name: t for t in TOOLS}
 
 
 def fetch_candidate_products(state: RecommendationState) -> RecommendationState:
-    """RAG: embed the user's gap profile and retrieve matching products."""
-    gap_types = [g["type"] for g in state["gaps"]]
-    query = (
-        f"User in {state['state']} with {state['life_stage']} life stage, "
-        f"income {state['income_band']}, gaps: {', '.join(gap_types)}"
-    )
-
-    # In production: embed query → pgvector similarity search
-    # For MVP: rule-based product selection based on gap types
-    candidates = []
-    priority_map = {
-        "life_insurance": ["term_life", "iul"],
-        "coverage_amount": ["term_life"],
-        "mortgage": ["term_life", "final_expense"],
-        "401k_rollover": ["401k_rollover"],
-        "retirement": ["401k_rollover"],
-        "estate": ["will_trust"],
+    """
+    Suitability first: only products that pass the rules in
+    api/agents/suitability.py can become candidates. Each keeps its reason
+    so the compliance audit log shows why it was shown (or not).
+    """
+    answers = state.get("answers") or {
+        "life_stage": state["life_stage"],
+        "income_band": state["income_band"],
+        "coverage_amount": state["coverage_amount"],
+        "retirement": state["retirement_status"],
     }
+    result = evaluate_suitability(answers)
+    gaps_by_type = {g["type"]: g for g in state["gaps"]}
+    gap_for = {
+        "term_life": ("life_insurance", "coverage_amount", "mortgage"),
+        "final_expense": ("final_expense", "life_insurance"),
+        "iul": ("life_insurance", "coverage_amount"),
+        "401k_rollover": ("401k_rollover", "retirement"),
+        "will_trust": ("estate",),
+    }
+    candidates = []
+    for e in result["eligible"]:
+        gap = next((gaps_by_type[t] for t in gap_for.get(e["product_type"], ()) if t in gaps_by_type), None)
+        candidates.append({"product_type": e["product_type"], "gap": gap, "suitability_reason": e["reason"]})
 
-    seen_types = set()
-    for gap in state["gaps"]:
-        for product_type in priority_map.get(gap["type"], []):
-            if product_type not in seen_types:
-                seen_types.add(product_type)
-                candidates.append({"product_type": product_type, "gap": gap})
-
-    # Always include will/trust — zero license, instant commission
-    if "will_trust" not in seen_types:
-        candidates.append({"product_type": "will_trust", "gap": {"type": "estate", "severity": "warning"}})
-
-    state["candidate_products"] = candidates[:5]
+    state["candidate_products"] = candidates[:3]
+    state["excluded_products"] = result["excluded"]
     return state
 
 
@@ -78,10 +78,12 @@ async def call_carrier_tools(state: RecommendationState) -> RecommendationState:
         pt = candidate["product_type"]
         try:
             if pt == "term_life":
+                needs = assess_needs(state.get("answers") or {})
                 quote = await get_ladder_quote.ainvoke({
                     "income_band": state["income_band"],
                     "state": state["state"],
                     "life_stage": state["life_stage"],
+                    "coverage": needs.coverage_gap_usd or None,
                 })
                 recs.append({**candidate, "carrier": "Ladder Life", "quote": quote,
                               "cta_url": quote.get("apply_url", "https://ladderlife.com")})
@@ -122,6 +124,7 @@ def _rule_based_recs(raw: list[dict]) -> list[dict]:
             "headline": headline, "body": body,
             "cta_label": cta, "cta_url": r.get("cta_url", "#"),
             "quote": r.get("quote", {}),
+            "suitability_reason": r.get("suitability_reason"),
         })
     return recs
 
@@ -147,7 +150,9 @@ async def rank_and_format(state: RecommendationState) -> RecommendationState:
             "For each recommendation output JSON with fields: "
             "product_type, carrier, headline (max 12 words), body (max 40 words), "
             "cta_label, cta_url, approval_odds (High/Medium/Low), estimated_savings_label. "
-            "Be specific and personal. No financial guarantees. Output JSON array only."
+            "Be specific and personal. No financial guarantees. "
+            "Use ONLY the candidate products given, in any order; never add other products. "
+            "Never call IUL an investment. Output JSON array only."
         )),
         HumanMessage(content=json.dumps(context))
     ]
@@ -155,7 +160,12 @@ async def rank_and_format(state: RecommendationState) -> RecommendationState:
     try:
         response = llm.invoke(messages)
         recs = json.loads(response.content)
+        allowed = {c["product_type"]: c for c in state["raw_recommendations"]}
+        recs = [r for r in recs if r.get("product_type") in allowed]     # suitability is final
+        if not recs:
+            raise ValueError("ranker returned no suitable products")
         for i, rec in enumerate(recs[:3]):
+            rec["suitability_reason"] = allowed[rec["product_type"]].get("suitability_reason")
             rec["rank"] = i + 1
             rec["id"] = f"rec_{i+1}"
         state["final_recommendations"] = recs[:3]
@@ -191,6 +201,7 @@ async def run_recommendation_agent(
     state: str,
     coverage_amount: str,
     retirement_status: str,
+    answers: dict | None = None,
 ) -> dict:
     initial: RecommendationState = {
         "user_id": user_id,
@@ -201,7 +212,9 @@ async def run_recommendation_agent(
         "state": state,
         "coverage_amount": coverage_amount,
         "retirement_status": retirement_status,
+        "answers": answers or {},
         "candidate_products": [],
+        "excluded_products": [],
         "raw_recommendations": [],
         "final_recommendations": [],
     }

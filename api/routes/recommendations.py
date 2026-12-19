@@ -34,6 +34,7 @@ async def get_recommendations(score_id: str, user_id: str):
         state=answers.get("state", "CA"),
         coverage_amount=answers.get("coverage_amount", "unknown"),
         retirement_status=answers.get("retirement", "nothing"),
+        answers=answers,
     )
     compliance = await run_compliance_agent(
         agent_name="recommendation",

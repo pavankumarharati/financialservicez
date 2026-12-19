@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { motion, useAnimation } from "framer-motion";
+import { supabase } from "@/lib/supabase";
 
 type Gap = { type: string; severity: string; label: string; points_lost: number };
 type ScoreResult = {
@@ -17,6 +18,8 @@ type ScoreResult = {
   recommendations_preview: object[];
   user_id: string;
   score_id: string;
+  gap_analysis?: string;
+  needs?: { has_dependents: boolean; coverage_gap_usd: number; need_multiple: number };
 };
 
 const COLOR_MAP: Record<string, { ring: string; text: string; bg: string }> = {
@@ -30,6 +33,7 @@ const COLOR_MAP: Record<string, { ring: string; text: string; bg: string }> = {
 const SEVERITY_ICON: Record<string, string> = {
   critical: "🔴",
   warning: "🟡",
+  info: "⚪",
 };
 
 const DIMENSIONS = [
@@ -86,10 +90,15 @@ function ScoreRing({ score, color }: { score: number; color: string }) {
 export default function ScorePage() {
   const router = useRouter();
   const [result, setResult] = useState<ScoreResult | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+  const [email, setEmail] = useState("");
 
   useEffect(() => {
     const raw = sessionStorage.getItem("score_result");
     if (raw) setResult(JSON.parse(raw));
+    const quiz = sessionStorage.getItem("quiz_email");
+    if (quiz) setEmail(quiz);
+    supabase().auth.getSession().then(({ data }) => setSignedIn(!!data.session));
   }, []);
 
   if (!result) {
@@ -119,6 +128,15 @@ export default function ScorePage() {
           <p className="text-gray-400 text-sm max-w-md mx-auto">
             For informational and educational purposes only. Not financial or insurance advice.
           </p>
+          {result.gap_analysis && (
+            <p className="text-gray-300 max-w-md mx-auto">{result.gap_analysis}</p>
+          )}
+          {result.needs?.has_dependents && result.needs.coverage_gap_usd > 0 && (
+            <p className="text-sm text-gray-400">
+              Estimated life insurance gap: <span className="text-white font-semibold">
+                ${result.needs.coverage_gap_usd.toLocaleString()}</span>
+            </p>
+          )}
         </motion.div>
 
         {/* Dimension breakdown */}
@@ -163,11 +181,13 @@ export default function ScorePage() {
             <h2 className="font-bold text-lg">Your Coverage Gaps</h2>
             {result.gaps.map((gap, i) => (
               <motion.div
-                key={gap.type}
+                key={`${gap.type}-${i}`}
                 className={`p-4 rounded-xl border ${
                   gap.severity === "critical"
                     ? "border-red-800 bg-red-500/5"
-                    : "border-yellow-800 bg-yellow-500/5"
+                    : gap.severity === "warning"
+                    ? "border-yellow-800 bg-yellow-500/5"
+                    : "border-gray-700 bg-gray-900"
                 }`}
                 initial={{ opacity: 0, x: -16 }}
                 animate={{ opacity: 1, x: 0 }}
@@ -205,6 +225,20 @@ export default function ScorePage() {
           >
             View My Personalized Recommendations
           </motion.button>
+          <div>
+            {signedIn ? (
+              <button onClick={() => router.push("/dashboard")} className="text-sm text-gray-400 hover:text-gray-200">
+                See your score history →
+              </button>
+            ) : (
+              <button
+                onClick={() => router.push(`/login?mode=signup&email=${encodeURIComponent(email)}`)}
+                className="text-sm text-gray-400 hover:text-gray-200"
+              >
+                Save this score and track it over time — create a free account →
+              </button>
+            )}
+          </div>
         </motion.div>
 
       </div>

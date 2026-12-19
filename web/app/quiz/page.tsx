@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { QUIZ_QUESTIONS } from "@/lib/quiz-data";
+import { supabase, authHeader } from "@/lib/supabase";
 
 const TOTAL_STEPS = QUIZ_QUESTIONS.length + 1; // +1 for email
 
@@ -13,6 +14,14 @@ export default function QuizPage() {
   const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+
+  // Signed in: fill in the account email so the score saves to their history.
+  useEffect(() => {
+    supabase().auth.getSession().then(({ data }) => {
+      const e = data.session?.user?.email;
+      if (e) setEmail(e);
+    });
+  }, []);
 
   const question = QUIZ_QUESTIONS[step];
   const progress = ((step) / TOTAL_STEPS) * 100;
@@ -34,12 +43,13 @@ export default function QuizPage() {
       const payload = { ...answers, email, state: "CA" };
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/quiz/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(await authHeader()) },
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error("API error");
       const data = await res.json();
       sessionStorage.setItem("score_result", JSON.stringify(data));
+      sessionStorage.setItem("quiz_email", email);
       router.push(`/score?id=${data.score_id}`);
     } catch {
       setError("Something went wrong. Please try again.");

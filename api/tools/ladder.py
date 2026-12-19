@@ -24,9 +24,10 @@ LIFE_STAGE_TO_TERM = {
 
 
 @tool
-async def get_ladder_quote(income_band: str, state: str, life_stage: str) -> dict:
+async def get_ladder_quote(income_band: str, state: str, life_stage: str, coverage: int | None = None) -> dict:
     """Get a term life insurance quote from Ladder Life API."""
-    coverage = INCOME_TO_COVERAGE.get(income_band, 500000)
+    # Quote the person's actual cover gap when known; else a rough income-based default.
+    coverage = coverage or INCOME_TO_COVERAGE.get(income_band, 500000)
     term = LIFE_STAGE_TO_TERM.get(life_stage, 15)
 
     api_key = os.environ.get("LADDER_API_KEY", "sandbox_key")

@@ -55,6 +55,13 @@ export default function HomePage() {
           Get My Free Protection Score →
         </motion.button>
 
+        <p className="text-sm text-gray-400">
+          Already have an account?{" "}
+          <button onClick={() => router.push("/login")} className="text-brand-500 hover:underline">
+            Sign in to see your history
+          </button>
+        </p>
+
         <p className="text-sm text-gray-600">
           For informational and educational purposes only. Not financial or insurance advice.
         </p>

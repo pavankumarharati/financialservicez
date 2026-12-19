@@ -48,3 +48,14 @@ for key, val in values.items():
 dst.write_text(text)
 dst.chmod(0o600)
 print(f"Wrote {dst} with fresh local secrets.")
+
+# Next.js reads web/.env.local, not the root .env, during `npm run dev`.
+web_env = root / "web" / ".env.local"
+if web_env.parent.exists() and (not web_env.exists() or "--force" in sys.argv):
+    web_env.write_text(
+        "NEXT_PUBLIC_API_URL=http://localhost:8000\n"
+        "API_URL=http://localhost:8000\n"
+        "NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321\n"
+        f"NEXT_PUBLIC_SUPABASE_ANON_KEY={anon}\n"
+    )
+    print(f"Wrote {web_env}")

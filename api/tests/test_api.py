@@ -34,7 +34,9 @@ def test_quiz_submit_end_to_end_offline(monkeypatch):
     r = client.post("/quiz/submit", json=ANSWERS)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["score"] == 120
+    assert body["score"] == 165                       # need-based: cover meets ~23% of a 13x need
+    assert body["needs"]["need_multiple"] == 13.0
+    assert {r["product_type"] for r in body["recommendations_preview"]} <= {"term_life", "401k_rollover", "will_trust"}
     assert body["user_id"] == "user-1" and body["score_id"] == "score-1"
     recs = body["recommendations_preview"]
     assert 1 <= len(recs) <= 3

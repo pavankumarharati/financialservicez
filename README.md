@@ -18,7 +18,8 @@ See `financial-protection-score-MASTER.md` for the business blueprint and
 Needs Docker, Node 20+ and Python 3.12+.
 
 ```bash
-# 1. Settings: generates local Supabase secrets; other keys stay placeholders
+# 1. Settings: writes .env and web/.env.local with fresh local Supabase
+#    secrets; third-party keys stay placeholders
 python3 infra/make_local_env.py
 
 # 2. Database, auth, REST gateway, Redis
@@ -34,6 +35,30 @@ cd web && npm ci && npm run dev
 ```
 
 Or run everything in containers: `docker compose up`.
+
+### Try it
+
+1. Open http://localhost:3000 and take the quiz (9 questions).
+2. On the score page, choose "create a free account" and sign up with the
+   same email. Locally, email confirmation is skipped.
+3. Retake the quiz with different answers. http://localhost:3000/dashboard
+   shows your score over time, the latest breakdown and open gaps.
+
+In production set `GOTRUE_MAILER_AUTOCONFIRM=false` and configure SMTP, so
+people must confirm their email before past quiz results are linked.
+
+## How the score works
+
+- **Needs first** (`api/agents/needs.py`): life insurance need is estimated
+  from dependents, income, mortgage/debt and age. No one relying on your
+  income means no income-replacement need.
+- **Score** (`api/agents/score_agent.py`): life insurance points measure how
+  much of that need your cover meets; employer-only cover loses points
+  because it ends with the job.
+- **Suitability** (`api/agents/suitability.py`): runs before any ranking.
+  A product is only shown when it fits, and each decision is logged with a
+  reason. IUL is only shown to people with $150k+ income, dependents, age
+  30–54, who already max their 401(k)/IRA, and always after term.
 
 ### Offline mode
 
